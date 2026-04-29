@@ -26,7 +26,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [[InlineKeyboardButton("➕ Generate List", callback_data="start")]]
 
     await update.message.reply_text(
-        "👋 Welcome!\n\nWant to generate a list?",
+        "👋 Welcome!\n\nClick below to generate list",
         reply_markup=InlineKeyboardMarkup(keyboard)
     )
 
@@ -44,32 +44,38 @@ async def button_flow(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["step"] = "range"
 
         await query.message.reply_text(
-            "✏️ Enter range:\nAB01-100\nor\nYOU TUBE 01-100"
+            "✏️ Enter range:\n\nAB01-100\nExpedia酒店推廣TS 01-200"
         )
 
     elif data == "except_yes":
         context.user_data["step"] = "except_input"
-        await query.message.reply_text("✏️ Enter exception (e.g. AB03)")
+        await query.message.reply_text("✏️ Enter exceptions (space separated)\nExample:\nAB03 AB07")
 
     elif data == "except_no":
-        context.user_data["step"] = "ask_add"
-
-        keyboard = [
-            [InlineKeyboardButton("Yes", callback_data="add_yes"),
-             InlineKeyboardButton("No", callback_data="add_no")]
-        ]
-
-        await query.message.reply_text(
-            "❓ Add additional tags?",
-            reply_markup=InlineKeyboardMarkup(keyboard)
-        )
+        ask_add_keyboard(update, context)
 
     elif data == "add_yes":
         context.user_data["step"] = "add_input"
-        await query.message.reply_text("✏️ Enter additional tag")
+        await query.message.reply_text("✏️ Enter additional tags (space separated)")
 
     elif data == "add_no":
         await generate(update, context)
+
+# ================================
+# ASK ADD
+# ================================
+def ask_add_keyboard(update, context):
+    context.user_data["step"] = "ask_add"
+
+    keyboard = [
+        [InlineKeyboardButton("Yes", callback_data="add_yes"),
+         InlineKeyboardButton("No", callback_data="add_no")]
+    ]
+
+    update.callback_query.message.reply_text(
+        "❓ Add additional tags?",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
 
 # ================================
 # TEXT FLOW
@@ -83,7 +89,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     step = context.user_data.get("step")
 
     if step == "range":
-        context.user_data["range"] = update.message.text
+        context.user_data["range"] = update.message.text.strip()
         context.user_data["step"] = "ask_except"
 
         keyboard = [
@@ -97,42 +103,33 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     elif step == "except_input":
-        context.user_data["except"] = [update.message.text]
-        context.user_data["step"] = "ask_add"
-
-        keyboard = [
-            [InlineKeyboardButton("Yes", callback_data="add_yes"),
-             InlineKeyboardButton("No", callback_data="add_no")]
-        ]
-
-        await update.message.reply_text(
-            "❓ Add additional tags?",
-            reply_markup=InlineKeyboardMarkup(keyboard)
-        )
+        context.user_data["except"] = update.message.text.split()
+        ask_add_keyboard(update, context)
 
     elif step == "add_input":
-        context.user_data["add"] = [update.message.text]
+        context.user_data["add"] = update.message.text.split()
         await generate(update, context)
 
 # ================================
-# GENERATE + HTML
+# GENERATE
 # ================================
 async def generate(update, context):
 
     data = context.user_data
 
-    range_line = data.get("range")
+    range_line = data.get("range", "")
     except_list = data.get("except", [])
     add_list = data.get("add", [])
 
-    match = re.match(r'^([A-Za-z\s]*?)(\d+-\d+)$', range_line)
+    # 🔥 FIXED REGEX (IMPORTANT)
+    match = re.match(r'^(.+?)(\d+\s*-\s*\d+)$', range_line)
 
     if not match:
-        await update.effective_message.reply_text("❌ Invalid range")
+        await update.effective_message.reply_text("❌ Invalid range format")
         return
 
     prefix = match.group(1).strip()
-    numbers = match.group(2)
+    numbers = match.group(2).replace(" ", "")
 
     start, end = map(int, numbers.split("-"))
     width = len(numbers.split("-")[0])
@@ -146,86 +143,44 @@ async def generate(update, context):
         tag = f"{prefix} {num}" if prefix else num
         tags.append(tag)
 
+    # remove exceptions
     tags = [t for t in tags if normalize(t) not in map(normalize, except_list)]
 
+    # add extra
     for tag in add_list:
         if normalize(tag) not in map(normalize, tags):
             tags.append(tag)
 
     # ================================
-    # HTML WITH CLICKABLE REMOVE
+    # HTML
     # ================================
     html = """
 <!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8">
-
 <style>
-body {
-    font-family: Arial, Helvetica, sans-serif;
-    padding: 20px;
-}
-
-.tag-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.tag {
-    background-color: #2f2aad;
-    color: white;
-    padding: 6px 10px;
-    border-radius: 2px;
-    font-size: 13px;
-    display: flex;
-    align-items: center;
-}
-
-.tag-title {
-    white-space: nowrap;
-}
-
-.separator {
-    width: 1px;
-    height: 16px;
-    background-color: white;
-    margin: 0 8px;
-}
-
-.close {
-    font-weight: bold;
-    cursor: pointer;
-}
+body { font-family: Arial; padding: 20px; }
+.tag { background:#2f2aad; color:white; padding:6px 10px; margin:3px; display:inline-flex; }
+.separator { margin:0 6px; }
+.close { cursor:pointer; }
 </style>
-
 <script>
-function removeTag(el){
-    el.parentElement.remove();
-}
+function removeTag(el){ el.parentElement.remove(); }
 </script>
-
 </head>
 <body>
-
-<div class="tag-list">
 """
 
     for t in tags:
-        html += f"""
+        html += f'''
 <div class="tag">
-    <span class="tag-title">{t}</span>
-    <span class="separator"></span>
-    <span class="close" onclick="removeTag(this)">×</span>
+{t}<span class="separator">|</span>
+<span class="close" onclick="removeTag(this)">×</span>
 </div>
-"""
+'''
 
-    html += """
-</div>
-</body>
-</html>
-"""
+    html += "</body></html>"
 
     filename = "tags.html"
 
@@ -248,6 +203,6 @@ if __name__ == "__main__":
     app.add_handler(CallbackQueryHandler(button_flow))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_handler))
 
-    print("Bot is running...")
+    print("Bot running...")
 
     app.run_polling()
